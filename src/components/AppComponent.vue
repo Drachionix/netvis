@@ -42,8 +42,7 @@ Cytoscape.use(popper(tippyFactory))
 const cy = new Cytoscape({
   style: style,
   layout: { name: 'preset' },
-  maxZoom: 1.5,
-  wheelSensitivity: 0.1
+  maxZoom: 1.5
 })
 
 const props = defineProps(['node', 'path', 'localObjects'])
