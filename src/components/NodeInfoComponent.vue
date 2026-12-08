@@ -35,7 +35,7 @@ const showAllNeighbors = (neighbors) => {
 }
 
 const collapseToArea = () => {
-  props.controller.collapseToArea(props.node)
+  props.controller.runAsSingleUndo(() => props.controller.collapseToArea(props.node))
 }
 
 </script>
@@ -57,7 +57,7 @@ const collapseToArea = () => {
               class="clickable"
               :class="{ 'area-neighbor': n.startsWith('area:') }"
               @click="async () => controller.showSingleNode(n, node.data().v6)">
-            {{ n }}
+            {{ n + (cy.getElementById(n).length === 1 ? "⋆" : "") }}
           </li>
         </template>
       </ul>

@@ -80,6 +80,31 @@ class Controller {
         this.cy.undoRedo().redo()
     }
 
+    /**
+     * Run an async graph operation and merge all undo entries it produces
+     * into a single undo step, so e.g. opening or closing an area can be
+     * reverted with one undo instead of several partial steps.
+     * @param {Function} fn
+     */
+    async runAsSingleUndo(fn) {
+        const undo = this.cy.undoRedo()
+        const start = undo.getUndoStack().length
+        try {
+            return await fn()
+        } finally {
+            const stack = undo.getUndoStack()
+            const actions = stack.splice(start)
+            if ( actions.length === 1 ) {
+                stack.push(actions[0])
+            } else if ( actions.length > 1 ) {
+                stack.push({
+                    name: "batch",
+                    args: actions.slice().reverse().map(a => ({ name: a.name, param: a.args }))
+                })
+            }
+        }
+    }
+
     downloadSVG() {
         let url = window.URL.createObjectURL(new Blob([this.cy.svg({ 'full': 'true' })], { type: 'image/svg+xml' }))
         this.download(url)
@@ -398,8 +423,13 @@ class Controller {
         this.updateNodeDataFromBackend()
     }
 
+    clearRevealed() {
+        this.cy.nodes('.area-reveal').removeClass('area-reveal')
+    }
+
     nodeSelect(node) {
         const { cy } = this
+        this.clearRevealed()
         cy.elements().unselect()
         node.select()
         this.bus.emit('showInfo', node)
@@ -407,6 +437,12 @@ class Controller {
 
     nodeUnselect(node) {
         this.bus.emit('hideInfo')
+    }
+
+    highlightRevealed(eles) {
+        if (!eles || eles.length === 0) return
+        this.clearRevealed()
+        eles.addClass('area-reveal')
     }
 
     nodeCxtTap(node) {
@@ -575,6 +611,10 @@ class Controller {
         if (this.options.autolayout && childAreas.length > 0 && cy.elements().length > 0) {
             this.runLayout()
         }
+
+        const revealedIds = new Set([...memberIds, ...childAreas])
+        const revealed = cy.nodes().filter(n => revealedIds.has(n.id()))
+        this.highlightRevealed(revealed)
     }
 
     /**

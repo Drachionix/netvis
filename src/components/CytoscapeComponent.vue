@@ -9,7 +9,7 @@ const path = props.path
 const bus = controller.bus
 const err = ref([])
 
-let onSelect, onUnselect, onCxttap, onMouseover, onMouseout, onDbltap, showErr
+let onSelect, onUnselect, onCxttap, onMouseover, onMouseout, onDbltap, onTapBg, showErr
 
 onMounted(() => {
   cy.mount(document.getElementById("cy"))
@@ -49,7 +49,7 @@ onMounted(() => {
   cy.on('dbltap', 'node', onDbltap = e => {
     const node = e.target
     if (node.data("type") === "area") {
-      controller.expandArea(node)
+      controller.runAsSingleUndo(() => controller.expandArea(node))
     }
   })
 
@@ -60,6 +60,10 @@ onMounted(() => {
   cy.on("mouseout", "node, edge", onMouseout = e => {
     controller.elementMouseout(e.target)
   })
+
+  cy.on('tap', onTapBg = e => {
+    if (e.target === cy) controller.clearRevealed()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -69,6 +73,7 @@ onBeforeUnmount(() => {
   cy.removeListener('dbltap', onDbltap)
   cy.removeListener('mouseover', onMouseover)
   cy.removeListener('mouseout', onMouseout)
+  cy.removeListener('tap', onTapBg)
   bus.removeListener('showErr', showErr)
 })
 
