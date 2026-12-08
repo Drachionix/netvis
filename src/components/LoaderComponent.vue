@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed, nextTick, onBeforeUnmount, onMounted } from "vue";
+import { ref, computed, nextTick, onBeforeUnmount, onMounted, shallowRef } from "vue";
+import { parseJsonFile } from "@/local-objects.js";
 
 const props = defineProps({
   node: {
@@ -10,6 +11,10 @@ const props = defineProps({
   path: {
     source: String,
     destination: String
+  },
+  localObjects: {
+    type: Map,
+    default: null
   }
 })
 
@@ -17,7 +22,12 @@ const emit = defineEmits(['submitted'])
 const initName = props.node.name
 const node = ref(props.node)
 const path = ref(props.path)
-const style = "width: " + (initName ? "49%" : "100%")
+const localObjects = shallowRef(props.localObjects)
+const fileName = ref("")
+const fileError = ref("")
+const loading = ref(false)
+const dragDepth = ref(0)
+const fileInput = ref()
 const title = import.meta.env.VITE_APP_TITLE
 const objectNames = ref([])
 const showSuggestions = ref(false)
@@ -159,33 +169,76 @@ function onNameKeydown(event) {
 
 
 function submitHandler() {
+  if ( loading.value ) return
   node.value.name = query.value || initName
   hideSuggestions()
-  console.log("Submit ", node.value, path.value)
-  emit('submitted', node.value, path.value)
+  if ( localObjects.value && !localObjects.value.has(node.value.name) && node.value.name ) {
+    fileError.value = `Objekt ${node.value.name} nicht in der geladenen Topologie gefunden.`
+    return
+  }
+  emit('submitted', node.value, localObjects.value ? undefined : path.value, localObjects.value)
 }
 
-function onFileChanged(event) {
-  let reader = new FileReader()
-  reader.onload = (e) => {
-    try {
-      let data = JSON.parse(e.target.result)
-      emit('submitted', data)
-    } catch (e) {
-      console.error("Die Datei \"" + event.target.files[0].name + "\" enthält kein gültiges JSON")
-      console.warn(e)
-    }
+async function loadFiles(files) {
+  if ( !initName || loading.value || !files?.length ) return
+  if ( files.length !== 1 ) {
+    fileError.value = "Bitte genau eine JSON-Datei laden."
+    return
   }
-  reader.readAsText(event.target.files[0])
+  const file = files[0]
+  loading.value = true
+  fileError.value = ""
+  try {
+    const result = parseJsonFile(await file.text())
+    if ( result.objects ) {
+      localObjects.value = result.objects
+      fileName.value = file.name
+    } else {
+      emit('submitted', result.graph, undefined, localObjects.value)
+    }
+  } catch (error) {
+    fileError.value = `${file.name}: ${error.message}`
+  } finally {
+    loading.value = false
+  }
+}
+
+async function onFileChanged(event) {
+  try {
+    await loadFiles(event.target.files)
+  } finally {
+    event.target.value = ""
+  }
+}
+
+function onDragEnter(event) {
+  if ( initName && event.dataTransfer?.types.includes("Files") ) dragDepth.value++
+}
+
+function onDrop(event) {
+  dragDepth.value = 0
+  return loadFiles(event.dataTransfer?.files)
+}
+
+function useBackend() {
+  localObjects.value = null
+  fileName.value = ""
+  fileError.value = ""
 }
 
 </script>
 
 <template>
-  <div class="loader">
-    <div class="form">
+  <div class="loader"
+       @dragenter.prevent="onDragEnter" @dragover.prevent
+       @dragleave.prevent="dragDepth = Math.max(0, dragDepth - 1)" @drop.prevent="onDrop">
+    <div class="form" :class="{ dragging: dragDepth > 0 }">
       <form @submit.prevent="submitHandler">
         <div class="title">{{ title }}</div>
+        <div v-if="initName && localObjects" class="data-source">
+          Topologie {{ fileName }}: {{ localObjects.size }} Objekte geladen.
+        </div>
+        <p v-if="fileError" class="file-error" role="alert" style="margin-bottom: 20px">{{ fileError }}</p>
         <div class="inputContainer">
           <div class="fieldRow" ref="fieldRow">
             <input type="text" :value="query" :placeholder="initName"
@@ -217,14 +270,21 @@ function onFileChanged(event) {
             <span class="slider round"/>
             <p>IPv6</p>
           </label>
-          <input type="text" class="input" id="source" style="width: 49%" :placeholder="path.source"
-                 v-if="initName" @input="e => path.source = e.target.value"/>
-          <input type="text" class="input" id="destination" style="width: 49%; margin-left: 5px;"
-                 :placeholder="path.destination" v-if="initName"
+          <input type="text" class="input" id="source" :placeholder="path.source"
+                 v-if="initName && !localObjects" @input="e => path.source = e.target.value"/>
+          <input type="text" class="input" id="destination"
+                 :placeholder="path.destination" v-if="initName && !localObjects"
                  @input="e => path.destination = e.target.value"/><br>
-          <button class="submit" type="submit" :style="style">Anzeigen</button>
-          <label for="file-upload" v-if="initName" class="submit loadFile">JSON Laden</label>
-          <input id="file-upload" type="file" @change="onFileChanged" accept="application/json" class="hidden"/>
+          <button v-if="localObjects || !initName" class="submit" type="submit" :disabled="loading">Anzeigen</button>
+          <div v-if="initName" class="buttonRow">
+            <button v-if="!localObjects" class="submit" type="submit" :disabled="loading">Anzeigen</button>
+            <button v-if="localObjects" class="submit" type="button" @click="useBackend"
+                    :disabled="loading">Backend verwenden
+            </button>
+            <button class="submit" type="button" @click="fileInput.click()" :disabled="loading">JSON laden</button>
+          </div>
+          <input v-if="initName" ref="fileInput" id="file-upload" type="file" @change="onFileChanged"
+                 accept=".json,application/json" :disabled="loading" class="hidden"/>
         </div>
       </form>
     </div>
@@ -245,6 +305,26 @@ function onFileChanged(event) {
   z-index: 10;
 }
 
+.form.dragging {
+  outline: 3px dashed var(--buttonColor);
+}
+
+#file-upload {
+  display: none;
+}
+
+.data-source {
+  margin-bottom: 20px;
+  width: 100%;
+  color: #303245;
+}
+
+.file-error {
+  color: #9c1600;
+  width: 100%;
+  max-width: 500px;
+}
+
 .title {
   color: #303245;
   width: 100%;
@@ -260,13 +340,13 @@ function onFileChanged(event) {
 .inputContainer {
   position: relative;
   width: 100%;
+  margin-top: 10px;
 }
 
 .fieldRow {
   height: 50px;
   position: relative;
   width: 100%;
-  margin-top: 10px;
 }
 
 .inputContainer > .input {
@@ -284,6 +364,7 @@ function onFileChanged(event) {
   outline: 0;
   padding: 4px 20px 0;
   width: 100%;
+  margin: 10px 0 0 0;
 
   &::placeholder {
     display: block;
@@ -341,17 +422,26 @@ function onFileChanged(event) {
   height: 50px;
   margin-top: 10px;
   text-align: center;
+  width: 100%;
+}
+
+.buttonRow {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.buttonRow .submit {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .submit:active {
   background-color: var(--buttonActiveColor);
-}
-
-.loadFile {
-  margin-left: 5px;
-  padding: 15px 0;
-  display: inline-block;
-  width: 49%;
 }
 
 /* Autocomplete suggestions for the object name field */

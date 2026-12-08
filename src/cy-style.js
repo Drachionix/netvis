@@ -81,12 +81,7 @@ let style = [
             'width': 3,
             'line-color': '#ccc',
             'curve-style': 'straight',
-            // 'line-style': 'dashed',
-            // 'line-dash-pattern': ['12', '6'],
-            // 'target-arrow-shape': 'triangle',
-            // 'target-arrow-width': '100em',
             'arrow-scale': '2',
-            // 'target-endpoint': 'outside-to-node-or-label',
         }
     },
     {
