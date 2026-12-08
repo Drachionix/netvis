@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef } from "vue";
+import { ref, computed, nextTick, onBeforeUnmount, onMounted, shallowRef } from "vue";
 import { parseJsonFile } from "@/local-objects.js";
 
 const props = defineProps({
@@ -29,11 +29,149 @@ const loading = ref(false)
 const dragDepth = ref(0)
 const fileInput = ref()
 const title = import.meta.env.VITE_APP_TITLE
+const objectNames = ref([])
+const showSuggestions = ref(false)
+const highlightedIndex = ref(-1)
+const suggestionList = ref(null)
+const fieldRow = ref(null)
+// Text typed into the object field. Starts empty even with a default
+// object, so the default acts as a placeholder.
+const query = ref("")
+
+const suggestions = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  if ( !term ) return []
+  const matching = objectNames.value.filter(name =>
+    !name.startsWith("network:tunnel") && name.toLowerCase().includes(term)
+  )
+  matching.sort((a, b) => {
+    const al = a.toLowerCase()
+    const bl = b.toLowerCase()
+    const aPrefix = al.startsWith(term)
+    const bPrefix = bl.startsWith(term)
+    if ( aPrefix !== bPrefix ) return aPrefix ? -1 : 1
+    return al.localeCompare(bl)
+  })
+  return matching.slice(0, 100)
+})
+
+const suggestionsOpen = computed(() =>
+  showSuggestions.value && suggestions.value.length > 0
+)
+
+onMounted(async () => {
+  // Fetch routers, networks and areas for autocomplete.
+  try {
+    const response = await fetch("/netvis/backend/names")
+    if (response.ok) {
+      objectNames.value = await response.json()
+    }
+  } catch (err) {
+    console.error("Failed to fetch object names:", err)
+  }
+})
+
+onMounted(() => {
+  // Close the list on outside click; hiding on blur would break dragging
+  // the suggestion scrollbar.
+  document.addEventListener("pointerdown", onDocumentPointerDown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocumentPointerDown)
+})
+
+function typeOf(name) {
+  if ( name.startsWith("area:") ) return "Bereich"
+  if ( name.startsWith("router:") ) return "Router"
+  if ( name.startsWith("network:") ) return "Netzwerk"
+  return ""
+}
+
+function onNameInput(event) {
+  query.value = event.target.value
+  node.value.name = query.value
+  showSuggestions.value = true
+  highlightedIndex.value = -1
+  nextTick(() => {
+    if ( suggestionList.value ) suggestionList.value.scrollTop = 0
+  })
+}
+
+function onNameFocus() {
+  if ( suggestions.value.length > 0 ) {
+    showSuggestions.value = true
+  }
+}
+
+function hideSuggestions() {
+  showSuggestions.value = false
+  highlightedIndex.value = -1
+}
+
+function onDocumentPointerDown(event) {
+  if ( fieldRow.value && !fieldRow.value.contains(event.target) ) {
+    hideSuggestions()
+  }
+}
+
+function onSuggestionPointerDown(event, name) {
+  // Select immediately for mouse/pen and keep focus; touches use click so
+  // swiping can still scroll.
+  if ( event.pointerType === "mouse" || event.pointerType === "pen" ) {
+    event.preventDefault()
+    selectSuggestion(name)
+  }
+}
+
+function scrollHighlightedIntoView() {
+  nextTick(() => {
+    const list = suggestionList.value
+    if ( !list ) return
+    const item = list.children[highlightedIndex.value]
+    if ( !item ) return
+    const top = item.offsetTop
+    const bottom = top + item.offsetHeight
+    if ( top < list.scrollTop ) {
+      list.scrollTop = top
+    } else if ( bottom > list.scrollTop + list.clientHeight ) {
+      list.scrollTop = bottom - list.clientHeight
+    }
+  })
+}
+
+function selectSuggestion(name) {
+  query.value = name
+  node.value.name = name
+  showSuggestions.value = false
+  highlightedIndex.value = -1
+}
+
+function onNameKeydown(event) {
+  if ( !showSuggestions.value || suggestions.value.length === 0 ) return
+  if ( event.key === "ArrowDown" ) {
+    event.preventDefault()
+    highlightedIndex.value = (highlightedIndex.value + 1) % suggestions.value.length
+    scrollHighlightedIntoView()
+  } else if ( event.key === "ArrowUp" ) {
+    event.preventDefault()
+    highlightedIndex.value = highlightedIndex.value <= 0
+      ? suggestions.value.length - 1
+      : highlightedIndex.value - 1
+    scrollHighlightedIntoView()
+  } else if ( event.key === "Escape" || event.key === "Tab" ) {
+    hideSuggestions()
+  } else if ( event.key === "Enter" && highlightedIndex.value >= 0 ) {
+    event.preventDefault()
+    selectSuggestion(suggestions.value[highlightedIndex.value])
+  }
+}
 
 
 function submitHandler() {
   if ( loading.value ) return
-  if ( node.value.name === "" ) node.value.name = initName
+  node.value.name = query.value || initName
+  hideSuggestions()
   if ( localObjects.value && !localObjects.value.has(node.value.name) && node.value.name ) {
     fileError.value = `Objekt ${node.value.name} nicht in der geladenen Topologie gefunden.`
     return
@@ -102,10 +240,31 @@ function useBackend() {
         </div>
         <p v-if="fileError" class="file-error" role="alert" style="margin-bottom: 20px">{{ fileError }}</p>
         <div class="inputContainer">
-          <input type="text" :placeholder="node.name || initName" @input="e => node.name = e.target.value" class="input"
-                 id="object"/>
-          <div class="cut"></div>
-          <label for="object" class="placeholder">Netspoc-Objekt</label>
+          <div class="fieldRow" ref="fieldRow">
+            <input type="text" :value="query" :placeholder="initName"
+                   @input="onNameInput" @focus="onNameFocus"
+                   @keydown="onNameKeydown" class="input" id="object"
+                   role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
+                   aria-controls="object-suggestions"
+                   :aria-expanded="suggestionsOpen ? 'true' : 'false'"
+                   :aria-activedescendant="highlightedIndex >= 0 ? 'object-suggestion-' + highlightedIndex : undefined"
+                   autocomplete="off" spellcheck="false"/>
+            <div class="cut"></div>
+            <label for="object" class="placeholder">Netspoc-Objekt</label>
+            <ul class="suggestions" id="object-suggestions" role="listbox"
+                aria-label="Netspoc-Objekte" ref="suggestionList" v-if="suggestionsOpen">
+              <li v-for="(suggestion, i) in suggestions" :key="suggestion"
+                  :id="'object-suggestion-' + i" role="option"
+                  :aria-selected="i === highlightedIndex ? 'true' : 'false'"
+                  :class="{ highlighted: i === highlightedIndex }"
+                  @pointerdown="onSuggestionPointerDown($event, suggestion)"
+                  @click="selectSuggestion(suggestion)"
+                  @mouseenter="highlightedIndex = i">
+                <span class="suggestion-name">{{ suggestion }}</span>
+                <span class="suggestion-type">{{ typeOf(suggestion) }}</span>
+              </li>
+            </ul>
+          </div>
           <label class="switch">
             <input type="checkbox" v-model="node.v6" id="v6" class="hidden"/>
             <span class="slider round"/>
@@ -181,6 +340,17 @@ function useBackend() {
 .inputContainer {
   position: relative;
   width: 100%;
+  margin-top: 10px;
+}
+
+.fieldRow {
+  height: 50px;
+  position: relative;
+  width: 100%;
+}
+
+.inputContainer > .input {
+  margin: 10px 0 0 0;
 }
 
 .input {
@@ -272,6 +442,56 @@ function useBackend() {
 
 .submit:active {
   background-color: var(--buttonActiveColor);
+}
+
+/* Autocomplete suggestions for the object name field */
+.suggestions {
+  position: absolute;
+  top: 50px;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background-color: #303245;
+  border-radius: 0 0 12px 12px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.suggestions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 16px;
+  color: #eee;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.suggestions li.highlighted,
+.suggestions li:hover {
+  background-color: var(--buttonActiveColor);
+}
+
+.suggestion-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestion-type {
+  color: #aab3c0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .switch {

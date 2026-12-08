@@ -17,6 +17,12 @@ let style = [
             'height': 49,
             'background-opacity': '0.5',
             'label': 'data(id)',
+            'outline-width': 0,
+            'outline-color': '#374151',
+            'outline-opacity': 1,
+            'outline-offset': '2px',
+            'transition-property': 'outline-width, outline-color, outline-opacity',
+            'transition-duration': '0.25s',
         },
     },
     {
@@ -62,11 +68,11 @@ let style = [
         }
     },
     {
-        selector: ':selected',
+        selector: 'node.area-reveal, node:selected',
         style: {
-            "border-width": "5px",
-            "border-color": "#000",
-            "border-opacity": "0.25",
+            "outline-width": "4px",
+            "outline-color": "#1f2937",
+            "outline-opacity": "0.5",
         }
     },
     {
